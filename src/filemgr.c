@@ -432,16 +432,20 @@ exlab_now_ms(void) {
 }
 
 static int
-exlab_config(int *mode, int *interval_ms, int *once) {
+exlab_config(int *mode, int *interval_ms, int *once, int *bg) {
   char word[32] = {0};
   int ms = 1000;
   FILE *f = fopen("/data/wfm-exfat-lab.txt", "r");
 
-  *mode = EXLAB_NONE; *interval_ms = 1000; *once = 0;
+  *mode = EXLAB_NONE; *interval_ms = 1000; *once = 0; *bg = 0;
   if(!f) return 0;
   if(fscanf(f, "%31s %d", word, &ms) >= 1) {
     const char *name = word;
-    if(!strncmp(name, "once-", 5)) { *once = 1; name += 5; }
+    for(;;) {
+      if(!strncmp(name, "once-", 5)) { *once = 1; name += 5; }
+      else if(!strncmp(name, "bg-", 3)) { *bg = 1; name += 3; }
+      else break;
+    }
     for(int i = 1; i < (int)(sizeof(exlab_names) / sizeof(exlab_names[0])); i++)
       if(!strcmp(name, exlab_names[i])) *mode = i;
     if(ms > 0) *interval_ms = ms;
@@ -471,6 +475,26 @@ exlab_poke(int mode, int fd, const char *temp) {
   }
 }
 
+/* "bg-" modes poke from a second thread while the copy thread is inside write(). */
+struct exlab_bg {
+  pthread_t thread;
+  volatile int stop;
+  int mode, interval_ms, fd, pokes;
+  const char *temp;
+};
+
+static void *
+exlab_bg_main(void *arg) {
+  struct exlab_bg *bg = arg;
+  while(!bg->stop) {
+    for(int waited = 0; waited < bg->interval_ms && !bg->stop; waited += 20) usleep(20000);
+    if(bg->stop) break;
+    exlab_poke(bg->mode, bg->fd, bg->temp);
+    bg->pokes++;
+  }
+  return NULL;
+}
+
 static int
 copy_file(file_task_t *task, const char *src, const char *dst) {
   char *buf = NULL;
@@ -482,9 +506,12 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
   int out = -1;
   int ret = -1;
   ssize_t n;
-  int lab_mode, lab_interval, lab_once, lab_pokes = 0;
-  int lab_present = exlab_config(&lab_mode, &lab_interval, &lab_once);
+  int lab_mode, lab_interval, lab_once, lab_bg_mode, lab_pokes = 0, lab_bg_started = 0;
+  int lab_present = exlab_config(&lab_mode, &lab_interval, &lab_once, &lab_bg_mode);
   uint64_t lab_start = exlab_now_ms(), lab_last = lab_start, lab_bytes = 0;
+  struct exlab_bg lab_bg;
+
+  memset(&lab_bg, 0, sizeof(lab_bg));
 
   task_update(task, TASK_RUNNING, dst, 0, NULL);
 
@@ -499,6 +526,10 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
     goto done;
   }
   if(fstat(in, &st)) goto done;
+  if(lab_bg_mode && lab_mode != EXLAB_NONE) {
+    lab_bg.mode = lab_mode; lab_bg.interval_ms = lab_interval; lab_bg.fd = out; lab_bg.temp = temp;
+    if(!pthread_create(&lab_bg.thread, NULL, exlab_bg_main, &lab_bg)) lab_bg_started = 1;
+  }
   wfm_set_transfer_size(out, (uint64_t)st.st_size);
   reader = transfer_reader_start(in, 0, (uint64_t)st.st_size, task);
   if(!reader) {
@@ -513,7 +544,7 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
     if(transfer_write_all(task, out, dst, data, (size_t)n, NULL)) goto done;
     if(reader) transfer_reader_advance(reader, (size_t)n);
     lab_bytes += (uint64_t)n;
-    if(lab_mode != EXLAB_NONE && !(lab_once && lab_pokes)) {
+    if(!lab_bg_mode && lab_mode != EXLAB_NONE && !(lab_once && lab_pokes)) {
       uint64_t now_ms = exlab_now_ms();
       if(now_ms - lab_last >= (uint64_t)lab_interval) {
         exlab_poke(lab_mode, out, temp);
@@ -535,12 +566,17 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
   ret = 0;
 
 done:
+  if(lab_bg_started) {
+    lab_bg.stop = 1;
+    pthread_join(lab_bg.thread, NULL);
+    lab_pokes = lab_bg.pokes;
+  }
   if(lab_present) {
     FILE *log = fopen("/data/wfm-exfat-lab.log", "a");
     if(log) {
       uint64_t ms = exlab_now_ms() - lab_start;
-      fprintf(log, "%s%s interval=%d pokes=%d bytes=%llu ms=%llu avg=%llu MiB/s ret=%d dst=%s\n",
-              lab_once ? "once-" : "", exlab_names[lab_mode], lab_interval, lab_pokes,
+      fprintf(log, "%s%s%s interval=%d pokes=%d bytes=%llu ms=%llu avg=%llu MiB/s ret=%d dst=%s\n",
+              lab_bg_mode ? "bg-" : "", lab_once ? "once-" : "", exlab_names[lab_mode], lab_interval, lab_pokes,
               (unsigned long long)lab_bytes, (unsigned long long)ms,
               (unsigned long long)(ms ? lab_bytes * 1000u / ms / (1024u * 1024u) : 0), ret, dst);
       fclose(log);
