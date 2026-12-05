@@ -416,6 +416,61 @@ count_transfer_source(file_task_t *task, const char *src, const char *dst,
   return result;
 }
 
+/* LAB (not for upstream as is): probe for the exFAT write slowdown on PS5 USB drives.
+ * /data/wfm-exfat-lab.txt holds "<mode> <interval_ms>"; mode is none, fstat, stat, dir
+ * (readdir of the parent only) or list (readdir + stat of every entry), optionally
+ * prefixed by "once-" for a single poke after the interval. Results go to
+ * /data/wfm-exfat-lab.log. Without the file, copies behave exactly as before. */
+enum { EXLAB_NONE, EXLAB_FSTAT, EXLAB_STAT, EXLAB_DIR, EXLAB_LIST };
+static const char *const exlab_names[] = { "none", "fstat", "stat", "dir", "list" };
+
+static uint64_t
+exlab_now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static int
+exlab_config(int *mode, int *interval_ms, int *once) {
+  char word[32] = {0};
+  int ms = 1000;
+  FILE *f = fopen("/data/wfm-exfat-lab.txt", "r");
+
+  *mode = EXLAB_NONE; *interval_ms = 1000; *once = 0;
+  if(!f) return 0;
+  if(fscanf(f, "%31s %d", word, &ms) >= 1) {
+    const char *name = word;
+    if(!strncmp(name, "once-", 5)) { *once = 1; name += 5; }
+    for(int i = 1; i < (int)(sizeof(exlab_names) / sizeof(exlab_names[0])); i++)
+      if(!strcmp(name, exlab_names[i])) *mode = i;
+    if(ms > 0) *interval_ms = ms;
+  }
+  fclose(f);
+  return 1;
+}
+
+static void
+exlab_poke(int mode, int fd, const char *temp) {
+  struct stat st;
+  char parent[PATH_MAX];
+
+  if(mode == EXLAB_FSTAT) {
+    (void)fstat(fd, &st);
+  } else if(mode == EXLAB_STAT) {
+    (void)stat(temp, &st);
+  } else if((mode == EXLAB_DIR || mode == EXLAB_LIST) && !path_dirname(temp, parent, sizeof(parent))) {
+    DIR *dir = opendir(parent);
+    const char *name;
+    if(!dir) return;
+    while((name = wfm_readdir_name(dir))) {
+      char entry[PATH_MAX];
+      if(mode == EXLAB_LIST && !path_join(entry, sizeof(entry), parent, name)) (void)stat(entry, &st);
+    }
+    closedir(dir);
+  }
+}
+
 static int
 copy_file(file_task_t *task, const char *src, const char *dst) {
   char *buf = NULL;
@@ -427,6 +482,9 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
   int out = -1;
   int ret = -1;
   ssize_t n;
+  int lab_mode, lab_interval, lab_once, lab_pokes = 0;
+  int lab_present = exlab_config(&lab_mode, &lab_interval, &lab_once);
+  uint64_t lab_start = exlab_now_ms(), lab_last = lab_start, lab_bytes = 0;
 
   task_update(task, TASK_RUNNING, dst, 0, NULL);
 
@@ -454,6 +512,15 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
     if(n <= 0) break;
     if(transfer_write_all(task, out, dst, data, (size_t)n, NULL)) goto done;
     if(reader) transfer_reader_advance(reader, (size_t)n);
+    lab_bytes += (uint64_t)n;
+    if(lab_mode != EXLAB_NONE && !(lab_once && lab_pokes)) {
+      uint64_t now_ms = exlab_now_ms();
+      if(now_ms - lab_last >= (uint64_t)lab_interval) {
+        exlab_poke(lab_mode, out, temp);
+        lab_last = now_ms;
+        lab_pokes++;
+      }
+    }
   }
   if(n < 0) {
     goto done;
@@ -468,6 +535,17 @@ copy_file(file_task_t *task, const char *src, const char *dst) {
   ret = 0;
 
 done:
+  if(lab_present) {
+    FILE *log = fopen("/data/wfm-exfat-lab.log", "a");
+    if(log) {
+      uint64_t ms = exlab_now_ms() - lab_start;
+      fprintf(log, "%s%s interval=%d pokes=%d bytes=%llu ms=%llu avg=%llu MiB/s ret=%d dst=%s\n",
+              lab_once ? "once-" : "", exlab_names[lab_mode], lab_interval, lab_pokes,
+              (unsigned long long)lab_bytes, (unsigned long long)ms,
+              (unsigned long long)(ms ? lab_bytes * 1000u / ms / (1024u * 1024u) : 0), ret, dst);
+      fclose(log);
+    }
+  }
   transfer_reader_close(reader);
   free(buf);
   if(in >= 0) close(in);

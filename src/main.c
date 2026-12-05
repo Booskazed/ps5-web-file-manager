@@ -19,7 +19,8 @@
 #include "notify.h"
 #include "websrv.h"
 
-#define PROCESS_NAME "web-file-mgr.elf"
+/* LAB: own process name so it runs beside (and never kills) the installed Web File Manager. */
+#define PROCESS_NAME "web-file-mgr-lab.elf"
 #define DEFAULT_PORT 8888
 
 static int
@@ -133,7 +134,7 @@ main(int argc, char **argv) {
     perror("start wfm-7zip-helper");
   }
 #endif
-  filemgr_recover_extract_tasks();
+  /* LAB: leave extract task recovery to the installed Web File Manager. */
 
   signal(SIGPIPE, SIG_IGN);
   signal(SIGCHLD, SIG_IGN);
