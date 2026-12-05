@@ -19,8 +19,9 @@
 #include "notify.h"
 #include "websrv.h"
 
-/* LAB: own process name so it runs beside (and never kills) the installed Web File Manager. */
-#define PROCESS_NAME "web-file-mgr-lab.elf"
+/* LAB: own process name so it runs beside (and never kills) the installed Web File Manager.
+ * Thread names hold 19 characters at most, so keep it short enough for find_pid() to match. */
+#define PROCESS_NAME "wfm-exfat-lab.elf"
 #define DEFAULT_PORT 8888
 
 static int

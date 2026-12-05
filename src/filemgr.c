@@ -421,8 +421,8 @@ count_transfer_source(file_task_t *task, const char *src, const char *dst,
  * (readdir of the parent only) or list (readdir + stat of every entry), optionally
  * prefixed by "once-" for a single poke after the interval. Results go to
  * /data/wfm-exfat-lab.log. Without the file, copies behave exactly as before. */
-enum { EXLAB_NONE, EXLAB_FSTAT, EXLAB_STAT, EXLAB_DIR, EXLAB_LIST };
-static const char *const exlab_names[] = { "none", "fstat", "stat", "dir", "list" };
+enum { EXLAB_NONE, EXLAB_FSTAT, EXLAB_STAT, EXLAB_DIR, EXLAB_LIST, EXLAB_OPEN, EXLAB_OPENCLOSE };
+static const char *const exlab_names[] = { "none", "fstat", "stat", "dir", "list", "open", "openclose" };
 
 static uint64_t
 exlab_now_ms(void) {
@@ -463,6 +463,14 @@ exlab_poke(int mode, int fd, const char *temp) {
     (void)fstat(fd, &st);
   } else if(mode == EXLAB_STAT) {
     (void)stat(temp, &st);
+  } else if(mode == EXLAB_OPEN || mode == EXLAB_OPENCLOSE) {
+    /* What ftpsrv does for every LIST entry and SIZE with self2elf on (its default). */
+    char head[64];
+    int other = open(temp, O_RDONLY);
+    if(other >= 0) {
+      if(mode == EXLAB_OPEN) (void)read(other, head, sizeof(head));
+      close(other);
+    }
   } else if((mode == EXLAB_DIR || mode == EXLAB_LIST) && !path_dirname(temp, parent, sizeof(parent))) {
     DIR *dir = opendir(parent);
     const char *name;
