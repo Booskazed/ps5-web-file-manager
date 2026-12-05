@@ -19,7 +19,7 @@
 #include "notify.h"
 #include "websrv.h"
 
-#define PROCESS_NAME "web-file-mgr.elf"
+#define PROCESS_NAME "wfm-exfat-lab.elf" /* TEST: runs beside the installed WFM */
 #define DEFAULT_PORT 8888
 
 static int
@@ -133,7 +133,7 @@ main(int argc, char **argv) {
     perror("start wfm-7zip-helper");
   }
 #endif
-  filemgr_recover_extract_tasks();
+  /* TEST: extract task recovery left to the installed WFM. */
 
   signal(SIGPIPE, SIG_IGN);
   signal(SIGCHLD, SIG_IGN);

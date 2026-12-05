@@ -237,9 +237,7 @@ websrv_listen(unsigned short port) {
     close(srvfd);
     return -1;
   }
-#ifdef __SCE__
-  app_install_if_needed(port);
-#endif
+  /* TEST: never touch the home screen launcher of the installed WFM. */
   g_stop_requested = 0;
   g_listen_fd = srvfd;
 
