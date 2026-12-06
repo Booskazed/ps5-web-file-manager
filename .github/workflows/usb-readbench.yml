@@ -32,4 +32,5 @@ jobs:
           name: usb-readbench-${{ github.sha }}
           path: |
             tools/usb-readbench/usb-readbench.elf
-            tools/usb-readbench/usb-readbench.elf.sha256
+            tools/copybench/copybench.elf
+            benches.sha256
