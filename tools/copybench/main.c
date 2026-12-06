@@ -97,6 +97,93 @@ bench_write(const char *name, size_t chunk) {
   report(name, done, t1 - t0, t2 - t0, err);
 }
 
+/* Parallel writes to /data: `threads` writers, into one file (interleaved
+ * chunks with pwrite) or into one file each (sequential). */
+typedef struct {
+  int fd;
+  size_t chunk;
+  int index, stride;
+  uint64_t first, size;
+  uint64_t bytes;
+  int error;
+  char *buf;
+} pjob_t;
+
+static void *
+pwriter(void *arg) {
+  pjob_t *j = arg;
+  uint64_t chunks = (j->size + j->chunk - 1) / j->chunk;
+  for(uint64_t c = (uint64_t)j->index; c < chunks && !j->error; c += (uint64_t)j->stride) {
+    uint64_t off = c * j->chunk;
+    size_t n = j->size - off < j->chunk ? (size_t)(j->size - off) : j->chunk;
+    size_t put = 0;
+    j->buf[0] = (char)c;
+    while(put < n) {
+      ssize_t w = pwrite(j->fd, j->buf + put, n - put, (off_t)(j->first + off + put));
+      if(w < 0 && errno == EINTR) continue;
+      if(w <= 0) { j->error = w < 0 ? errno : EIO; break; }
+      put += (size_t)w;
+    }
+    j->bytes += put;
+  }
+  return NULL;
+}
+
+static void
+bench_pwrite(const char *name, size_t chunk, int threads, int separate) {
+  pjob_t jobs[MAX_SLOTS];
+  pthread_t th[MAX_SLOTS];
+  int started[MAX_SLOTS] = {0};
+  char path[MAX_SLOTS][64];
+  memset(jobs, 0, sizeof(jobs));
+  for(int i = 0; i < MAX_SLOTS; i++) jobs[i].fd = -1;
+  int shared = -1, err = 0;
+  if(!separate && (shared = open(TMP_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
+    report(name, 0, 0, 0, errno);
+    return;
+  }
+  for(int i = 0; i < threads; i++) {
+    snprintf(path[i], sizeof(path[i]), "%s.%d", TMP_PATH, i);
+    jobs[i].chunk = chunk;
+    if(posix_memalign((void **)&jobs[i].buf, 4096, chunk)) { err = ENOMEM; break; }
+    fill_random(jobs[i].buf, chunk);
+    if(separate) {
+      jobs[i].fd = open(path[i], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      if(jobs[i].fd < 0) { err = errno; break; }
+      jobs[i].index = 0; jobs[i].stride = 1; jobs[i].size = SIZE / (uint64_t)threads;
+    } else {
+      jobs[i].fd = shared;
+      jobs[i].index = i; jobs[i].stride = threads; jobs[i].size = SIZE;
+    }
+  }
+  double t0 = now_s(), t1 = t0;
+  if(!err) {
+    for(int i = 0; i < threads; i++)
+      started[i] = pthread_create(&th[i], NULL, pwriter, &jobs[i]) == 0;
+  }
+  uint64_t done = 0;
+  for(int i = 0; i < threads; i++) {
+    if(started[i]) pthread_join(th[i], NULL);
+    else if(!err) err = EAGAIN;
+    done += jobs[i].bytes;
+    if(jobs[i].error) err = jobs[i].error;
+  }
+  t1 = now_s();
+  if(separate) {
+    for(int i = 0; i < threads; i++) {
+      if(jobs[i].fd >= 0) { if(!err && fsync(jobs[i].fd)) err = errno; close(jobs[i].fd); }
+      unlink(path[i]);
+    }
+  } else {
+    if(!err && fsync(shared)) err = errno;
+    close(shared);
+    unlink(TMP_PATH);
+  }
+  double t2 = now_s();
+  for(int i = 0; i < threads; i++) free(jobs[i].buf);
+  report(name, done, t1 - t0, t2 - t0, err);
+}
+
 /* Pure read from USB, same size as the other tests (reference). */
 static void
 bench_read(const char *name, const char *src, size_t chunk, uint64_t start) {
@@ -237,12 +324,15 @@ main(void) {
   fprintf(g_log, "=== copybench, %llu MiB per test, source %s ===\n",
           (unsigned long long)(SIZE >> 20), src);
   fflush(g_log);
-  bench_write("write /data 8M", 8u << 20);
-  bench_write("write /data 32M", 32u << 20);
-  bench_read("read USB 8M (reference)", src, 8u << 20, USB_START);
-  bench_copy("copy USB->/data 8M x3 (like WFM)", src, 8u << 20, 3, USB_START + SIZE);
-  bench_copy("copy USB->/data 8M x8", src, 8u << 20, 8, USB_START + 2 * SIZE);
-  bench_copy("copy USB->/data 32M x4", src, 32u << 20, 4, USB_START + 3 * SIZE);
+  /* Round 1 (2026-12-06) measured write /data ~200 MiB/s, copy USB->/data
+   * ~190-212 MiB/s. Round 2: can several writers beat ~200 MiB/s on /data? */
+  bench_write("write /data 8M, 1 writer", 8u << 20);
+  bench_pwrite("pwrite /data 8M, 2 threads, 1 file", 8u << 20, 2, 0);
+  bench_pwrite("pwrite /data 8M, 4 threads, 1 file", 8u << 20, 4, 0);
+  bench_pwrite("write /data 8M, 2 files at once", 8u << 20, 2, 1);
+  bench_pwrite("write /data 8M, 4 files at once", 8u << 20, 4, 1);
+  (void)bench_read;
+  (void)bench_copy;
   fprintf(g_log, "=== done ===\n");
   fclose(g_log);
   return 0;
