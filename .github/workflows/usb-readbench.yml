@@ -1,0 +1,33 @@
+name: usb-readbench
+
+on:
+  push:
+    branches:
+      - lab/usb-readbench
+  workflow_dispatch:
+
+jobs:
+  ps5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make wget unzip ca-certificates
+      - name: PS5 payload SDK
+        run: |
+          wget -q -O "$RUNNER_TEMP/sdk.zip" https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip
+          unzip -q "$RUNNER_TEMP/sdk.zip" -d "$HOME"
+          echo "PS5_PAYLOAD_SDK=$HOME/ps5-payload-sdk" >> "$GITHUB_ENV"
+      - name: Build
+        run: make -C tools/usb-readbench
+      - name: Checksum
+        run: sha256sum tools/usb-readbench/usb-readbench.elf | tee tools/usb-readbench/usb-readbench.elf.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-readbench-${{ github.sha }}
+          path: |
+            tools/usb-readbench/usb-readbench.elf
+            tools/usb-readbench/usb-readbench.elf.sha256
