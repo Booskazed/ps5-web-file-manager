@@ -22,9 +22,11 @@ jobs:
           unzip -q "$RUNNER_TEMP/sdk.zip" -d "$HOME"
           echo "PS5_PAYLOAD_SDK=$HOME/ps5-payload-sdk" >> "$GITHUB_ENV"
       - name: Build
-        run: make -C tools/usb-readbench
+        run: |
+          make -C tools/usb-readbench
+          make -C tools/copybench
       - name: Checksum
-        run: sha256sum tools/usb-readbench/usb-readbench.elf | tee tools/usb-readbench/usb-readbench.elf.sha256
+        run: sha256sum tools/usb-readbench/usb-readbench.elf tools/copybench/copybench.elf | tee benches.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: usb-readbench-${{ github.sha }}
