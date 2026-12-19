@@ -15,6 +15,7 @@
 #include "json_util.h"
 #include "ntfs.h"
 #include "path_util.h"
+#include "title_names.h"
 #include "vfs.h"
 
 static int
@@ -100,9 +101,16 @@ api_list(struct MHD_Connection *conn) {
     json_escape(&b, name);
     strbuf_append(&b, ",\"path\":");
     json_escape(&b, child);
-    strbuf_printf(&b, ",\"type\":\"%c\",\"mode\":%u,\"size\":%lld,\"mtime\":%lld}",
+    strbuf_printf(&b, ",\"type\":\"%c\",\"mode\":%u,\"size\":%lld,\"mtime\":%lld",
                   mode_type(&st), (unsigned int)(st.st_mode & 07777),
                   (long long)st.st_size, (long long)st.st_mtime);
+    char title[512];
+    if(!title_name_for_entry(child, name, S_ISDIR(st.st_mode),
+                             (long long)st.st_mtime, title, sizeof(title))) {
+      strbuf_append(&b, ",\"title\":");
+      json_escape(&b, title);
+    }
+    strbuf_append(&b, "}");
   }
 
   if(wfm_dir_error(dir)) {

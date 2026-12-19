@@ -10,6 +10,8 @@ typedef struct pkg_details {
 } pkg_details_t;
 
 int pkg_read_details(const char *path, pkg_details_t *details);
+/* Title from a param.json or param.sfo image. */
+int param_data_title(const unsigned char *data, size_t size, char *out, size_t capacity);
 enum MHD_Result pkg_icon_response(struct MHD_Connection *conn, const char *path);
 /* Borrows an already-open installation source. */
 enum MHD_Result pkg_icon_response_fd(struct MHD_Connection *conn, int fd);

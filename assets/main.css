@@ -850,6 +850,30 @@ input[type="checkbox"] {
   text-overflow: ellipsis;
 }
 
+.name-text.has-title {
+  flex: 0 1 auto;
+  max-width: 45%;
+  color: #9aa4ad;
+}
+
+.title-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.title-name::before {
+  content: "\2014\00a0";
+  color: #6f7a84;
+  font-weight: 400;
+}
+
 .file-name-cell {
   display: flex;
   align-items: center;
