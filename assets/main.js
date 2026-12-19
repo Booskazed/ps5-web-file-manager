@@ -1311,7 +1311,8 @@ function updateSpecialStoragePaths(spaces) {
 function visibleEntries() {
   if (!nameFilter) return entries;
   const query = nameFilter.toLowerCase();
-  return entries.filter(item => displayName(item).toLowerCase().includes(query));
+  return entries.filter(item => displayName(item).toLowerCase().includes(query) ||
+    (item.title && item.title.toLowerCase().includes(query)));
 }
 
 function selectedEntries() {
@@ -2510,6 +2511,15 @@ function render() {
     iconImg.alt = "";
     nameBtn.appendChild(iconImg);
     nameBtn.appendChild(nameText);
+    if (item.title) {
+      // Game name read on the console (param.json / PKG); the entry keeps its real name.
+      nameText.classList.add("has-title");
+      const titleText = document.createElement("span");
+      titleText.className = "title-name";
+      titleText.textContent = item.title;
+      nameBtn.appendChild(titleText);
+      nameBtn.title = item.title + "\n" + displayPath(item.path);
+    }
     const nameCell = document.createElement("div");
     nameCell.className = "file-name-cell";
     nameCell.appendChild(nameBtn);

@@ -603,6 +603,23 @@ done:
   return result;
 }
 
+int
+param_data_title(const unsigned char *data, size_t size, char *out, size_t capacity) {
+  pkg_details_t details = {0};
+  strbuf_t fields = {0};
+  int result;
+
+  if(!data || !out || !capacity) return -1;
+  out[0] = 0;
+  result = size >= 4 && read_le32(data) == SFO_MAGIC ?
+    append_sfo_fields(&fields, data, size, &details) :
+    append_param_json_fields(&fields, data, size, &details);
+  free(fields.data);
+  if(result || !details.title[0] || strlen(details.title) >= capacity) return -1;
+  strcpy(out, details.title);
+  return 0;
+}
+
 static enum MHD_Result
 pkg_error(struct MHD_Connection *conn, const char *path) {
   return send_json_error_detail(conn, MHD_HTTP_BAD_REQUEST,
