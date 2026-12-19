@@ -21,8 +21,8 @@
 #include "settings.h"
 #include "websrv.h"
 
-#define PROCESS_NAME "web-file-mgr.elf"
-#define DEFAULT_PORT 8888
+#define PROCESS_NAME "wfm-titles-test.elf" /* TEST: runs beside the installed WFM */
+#define DEFAULT_PORT 8889
 
 static int
 port_available(unsigned short port) {
@@ -143,7 +143,7 @@ main(int argc, char **argv) {
 #if WFM_SETTINGS
   settings_load();
 #endif
-  filemgr_recover_extract_tasks();
+  /* TEST: extract task recovery left to the installed WFM. */
 
   signal(SIGPIPE, SIG_IGN);
   signal(SIGCHLD, SIG_IGN);
