@@ -349,7 +349,8 @@ count_entry(path_count_t *count, file_task_t *task, const char *path, const char
     task_update(task, TASK_RUNNING, path, 0, NULL);
   }
   if(lstat(path, &st)) {
-    return -1;
+    /* A folder being measured may lose entries during the walk. */
+    return !task && count->top && errno == ENOENT ? 0 : -1;
   }
   if(S_ISDIR(st.st_mode)) {
     size_t len = strlen(path) + 1;

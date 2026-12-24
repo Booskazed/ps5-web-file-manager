@@ -21,7 +21,7 @@ PS5 web file manager payload. It runs an HTTP UI starting at port `8888`, regist
 ## Features
 
 - List files and folders.
-- Click the dash in the **Size** column to calculate a folder's size.
+- Folder sizes are calculated automatically in the **Size** column, two folders at a time. They are kept for five minutes; refresh the list to calculate them again. At `/`, `/mnt` and on network shares, click the dash to calculate a folder's size.
 - Sort the list by name, type, size, modified time, or permissions. The selected sort mode is saved in browser local storage.
 - Change read/write/execute permissions from the permissions column, using checkboxes or a validated four-digit octal mode.
 - Copy, move, delete, rename, create files, and create folders.
