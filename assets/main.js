@@ -2691,7 +2691,10 @@ async function load(path, scrollTop, force, alertOnError, historyMode, rescan) {
     }
     entries = data.entries;
     folderSizeButtons.clear();
-    for (const item of entries) item.displayName = decodeFsText(item.name);
+    for (const item of entries) {
+      item.displayName = decodeFsText(item.name);
+      if (item.title) item.title = decodeFsText(item.title);
+    }
     entries.sort(compareEntries);
     selected.clear();
     focusedPath = null;
