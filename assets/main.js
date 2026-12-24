@@ -2387,17 +2387,17 @@ function stopFolderSizes() {
   });
 }
 
-// Mount points, device trees and network shares are only measured on request.
-function measuresFoldersIn(path) {
-  return path !== "/" && !isRemotePath(path) && !/^\/(?:mnt|(?:dev|proc|mnt\/sandbox)(?:\/.*)?)$/.test(path);
+// App sandboxes under /mnt mount the whole system again; network shares are slow.
+function measuredOnRequest(path) {
+  return isRemotePath(path) || /^\/(?:mnt|(?:proc|mnt\/sandbox)(?:\/.*)?)$/.test(path);
 }
 
 function measureNextFolders() {
-  if (document.hidden || backgroundInteractionLocked() || !measuresFoldersIn(cwd)) return;
+  if (document.hidden || backgroundInteractionLocked()) return;
   let running = 0;
   folderSizeButtons.forEach(button => { if (button.sizeRequest) running++; });
   for (; running < FOLDER_SIZE_PARALLEL; running++) {
-    const button = filesEl.querySelector(".size-action:not(.measured)");
+    const button = filesEl.querySelector(".size-action:not(.measured):not(.on-request)");
     if (!button) return;
     measureFolder(button, findRowFromTarget(button).dataset.path, true);
   }
@@ -2508,7 +2508,7 @@ function sizeCell(item) {
   td.className = "size-col folder-size";
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "size-action";
+  button.className = "size-action" + (measuredOnRequest(item.path) ? " on-request" : "");
   button.setAttribute("aria-label", t("folderSize") + " " + displayName(item));
   td.appendChild(button);
   resetFolderSize(button);
