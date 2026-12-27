@@ -29,6 +29,23 @@ jobs:
           unzip -q "$RUNNER_TEMP/sdk.zip" -d "$HOME"
           test -x "$HOME/ps5-payload-sdk/bin/prospero-clang"
           echo "PS5_PAYLOAD_SDK=$HOME/ps5-payload-sdk" >> "$GITHUB_ENV"
+      # v0.50 is from 2026-11-19 and its crt/kernel.c stops at firmware 13.60, so
+      # __kernel_init() returns -ENOSYS and the ELF never reaches main() on 14.00-14.42.
+      # The SDK's own master is laid on top for the kernel offsets, the way
+      # kraken-mount's ps5/Dockerfile does. libcxx.sh is not run.
+      - name: SDK master on top (kernel offsets up to FW 14.42, not in a release yet)
+        env:
+          SDK_COMMIT: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+          SDK_SRC_SHA256: f7c0c8f221c4634355576b4e12d83bda072df0f0614e77147828bc43c6cb1955
+          LLVM_CONFIG: /usr/bin/llvm-config
+        run: |
+          wget -q "https://github.com/ps5-payload-dev/sdk/archive/$SDK_COMMIT.tar.gz" -O "$RUNNER_TEMP/sdk-src.tar.gz"
+          echo "$SDK_SRC_SHA256  $RUNNER_TEMP/sdk-src.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/sdk-src"
+          tar xf "$RUNNER_TEMP/sdk-src.tar.gz" -C "$RUNNER_TEMP/sdk-src" --strip-components=1
+          grep -q 'case 0x14420000' "$RUNNER_TEMP/sdk-src/crt/kernel.c"
+          make -C "$RUNNER_TEMP/sdk-src" DESTDIR="$HOME/ps5-payload-sdk" install
+          test -x "$HOME/ps5-payload-sdk/bin/prospero-clang"
       - name: Build
         run: make
       - name: Checksum
