@@ -7,6 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  linux-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc cmake make python3 nodejs \
+            autoconf automake libtool pkg-config libmicrohttpd-dev
+      - name: Script syntax
+        run: for f in assets/*.js; do node --check "$f"; done
+      - name: Build
+        run: make linux
+      - name: Test
+        run: python3 .github/tests/wfm_linux_test.py ./web-file-mgr-linux
+
   ps5:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -48,6 +67,17 @@ jobs:
           test -x "$HOME/ps5-payload-sdk/bin/prospero-clang"
       - name: Build
         run: make
+      # Without these two constants the ELF starts, finds no offsets and exits.
+      - name: Firmware 14.40 and 14.42 present
+        run: |
+          python3 - web-file-mgr.elf <<'EOF'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          for name, value in (("14.40", 0x14400000), ("14.42", 0x14420000)):
+              count = data.count(value.to_bytes(4, "little"))
+              print(name, count)
+              assert count, name + " missing"
+          EOF
       - name: Checksum
         run: sha256sum web-file-mgr.elf | tee web-file-mgr.elf.sha256
       - uses: actions/upload-artifact@v4

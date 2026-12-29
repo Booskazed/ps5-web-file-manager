@@ -315,7 +315,40 @@ typedef struct {
   count_dir_t *top;
   unsigned long long bytes, reused;
   size_t files, dirs;
+  /* Folder sizes only. */
+  int measuring, failures;
+  size_t skipped;
 } path_count_t;
+
+/* Descriptor of the open native folder holding the entry, or -1. */
+static int
+count_parent_fd(const path_count_t *count) {
+  return count->top ? wfm_dir_fd(count->top->dir) : -1;
+}
+
+/* One protected entry must not cost the whole result, but a drive that has
+   just been unplugged must end the walk instead of failing on every entry. */
+static int
+count_unreadable(path_count_t *count) {
+  int error = errno;
+  if(!count->measuring || count_parent_fd(count) < 0 || ++count->failures > 100 ||
+     error == EIO || error == ENXIO || error == ENODEV || error == EMFILE ||
+     error == ENFILE || error == ENOMEM) {
+    errno = error;
+    return -1;
+  }
+  if(error != ENOENT) count->skipped++;
+  return 0;
+}
+
+/* Another filesystem on this folder: a game image or a loader's alias, which
+   can be unmounted at any time and whose content is counted elsewhere. */
+static int
+count_mount_point(const path_count_t *count, const struct stat *st) {
+  struct stat parent;
+  int fd = count->measuring ? count_parent_fd(count) : -1;
+  return fd >= 0 && !fstat(fd, &parent) && parent.st_dev != st->st_dev;
+}
 
 static void
 count_pop(path_count_t *count) {
@@ -348,18 +381,26 @@ count_entry(path_count_t *count, file_task_t *task, const char *path, const char
   if(task) {
     task_update(task, TASK_RUNNING, path, 0, NULL);
   }
-  if(lstat(path, &st)) {
+  /* The open parent saves looking up the whole path again for every entry. */
+  int parent_fd = count_parent_fd(count);
+  if(parent_fd >= 0 ? fstatat(parent_fd, path_basename(path), &st, AT_SYMLINK_NOFOLLOW) :
+                      lstat(path, &st)) {
     /* A folder being measured may lose entries during the walk. */
-    return !task && count->top && errno == ENOENT ? 0 : -1;
+    if(!task && count->top && errno == ENOENT) return 0;
+    return count_unreadable(count);
   }
+  count->failures = 0;
   if(S_ISDIR(st.st_mode)) {
+    if(count_mount_point(count, &st)) return 0;
     size_t len = strlen(path) + 1;
     count_dir_t *dir = malloc(sizeof(*dir) + len + (dst ? strlen(dst) + 1 : 0));
     if(!dir) return -1;
     dir->dir = opendir(path);
     if(!dir->dir) {
+      int error = errno;
       free(dir);
-      return -1;
+      errno = error;
+      return count_unreadable(count);
     }
     strcpy(dir->path, path);
     dir->dst = dst ? strcpy(dir->path + len, dst) : NULL;
@@ -449,7 +490,8 @@ folder_size_read(void *cls, uint64_t pos, char *buf, size_t max) {
     n = snprintf(buf, max, "%s\n", error);
     free(error);
   } else if(count->top) n = snprintf(buf, max, "{\"files\":%zu}\n", count->files);
-  else n = snprintf(buf, max, "{\"files\":%zu,\"bytes\":%llu}\n", count->files, count->bytes);
+  else n = snprintf(buf, max, "{\"files\":%zu,\"bytes\":%llu%s}\n", count->files, count->bytes,
+                    count->skipped ? ",\"partial\":true" : "");
   return n < 0 || (size_t)n >= max ? MHD_CONTENT_READER_END_WITH_ERROR : n;
 }
 
@@ -460,11 +502,21 @@ api_folder_size(struct MHD_Connection *conn) {
     free(path);
     return send_json_error(conn, MHD_HTTP_BAD_REQUEST, "invalid path");
   }
+#ifdef __SCE__
+  unsigned long long used;
+  if(!usb_drive_used(path, &used)) {
+    strbuf_t b = {0};
+    free(path);
+    strbuf_printf(&b, "{\"bytes\":%llu}\n", used);
+    return send_buffer(conn, MHD_HTTP_OK, b.data, "application/x-ndjson");
+  }
+#endif
   path_count_t *count = calloc(1, sizeof(*count));
   if(!count) {
     free(path);
     return send_json_error(conn, MHD_HTTP_INTERNAL_SERVER_ERROR, "out of memory");
   }
+  count->measuring = 1;
   int result = count_entry(count, NULL, path, NULL);
   free(path);
   if(result || !count->top) {
@@ -2130,11 +2182,12 @@ api_extract(struct MHD_Connection *conn, const char *body, size_t body_size) {
       goto done;
     }
   }
-  if(archive_helper_probe()) {
+  if(archive_helper_ensure()) {
+    int missing = errno == ENOENT;
     result = send_json_error_detail(
       conn, MHD_HTTP_SERVICE_UNAVAILABLE,
-      "WFM 7zip helper is not running",
-      "archive_helper_not_running", NULL);
+      missing ? "WFM 7zip helper is not installed" : "WFM 7zip helper is not running",
+      missing ? "archive_helper_missing" : "archive_helper_not_running", NULL);
     goto done;
   }
   {

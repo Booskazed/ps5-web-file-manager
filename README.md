@@ -21,7 +21,7 @@ PS5 web file manager payload. It runs an HTTP UI starting at port `8888`, regist
 ## Features
 
 - List files and folders.
-- Folder sizes are calculated automatically in the **Size** column, two folders at a time. They are kept for five minutes; refresh the list to calculate them again. For `/mnt`, `/mnt/sandbox` and folders on network shares, click the dash to calculate the size.
+- Folder sizes are calculated automatically in the **Size** column, two folders at a time. They are kept for five minutes; refresh the list to calculate them again. A calculation stays on the folder's own filesystem: a game image or drive mounted inside it is not counted. A USB drive shows its used space at once. `≥` means that some subfolders could not be read. For `/dev`, `/proc`, `/mnt` (except the drives), mounted games in `/system_ex/app` and folders on network shares, click the dash to calculate the size.
 - Sort the list by name, type, size, modified time, or permissions. The selected sort mode is saved in browser local storage.
 - Change read/write/execute permissions from the permissions column, using checkboxes or a validated four-digit octal mode.
 - Copy, move, delete, rename, create files, and create folders.
@@ -31,7 +31,7 @@ PS5 web file manager payload. It runs an HTTP UI starting at port `8888`, regist
 - Read/write USB NTFS partitions through WFM.
 - Copy/move by choosing sources first, then pasting or moving them into the current folder.
 - Conflict prompts for overwriting files and merging folders.
-- Extract archive files ending with `.7z`, `.001`, `.zip`, `.zipx`, `.rar`, `.part01.rar`, `.arj`, `.bz2`, `.bzip2`, `.tbz`, `.tbz2`, `.cab`, `.gz`, `.gzip`, `.tgz`, `.tpz`, `.lzh`, `.lha`, `.tar`, `.xz`, `.txz`, `.z`, `.taz`, `.zst`, `.tzst`, `.xar`, `.xip`, `.cpio`, `.lzma`, `.pmd`. Extraction requires the separately distributed [`wfm-7zip-helper.elf` helper](https://github.com/owendswang/wfm-7zip-helper) at `/data/wfm/wfm-7zip-helper.elf`.
+- Extract archive files ending with `.7z`, `.001`, `.zip`, `.zipx`, `.rar`, `.part01.rar`, `.arj`, `.bz2`, `.bzip2`, `.tbz`, `.tbz2`, `.cab`, `.gz`, `.gzip`, `.tgz`, `.tpz`, `.lzh`, `.lha`, `.tar`, `.xz`, `.txz`, `.z`, `.taz`, `.zst`, `.tzst`, `.xar`, `.xip`, `.cpio`, `.lzma`, `.pmd`. Extraction requires the separately distributed [`wfm-7zip-helper.elf` helper](https://github.com/owendswang/wfm-7zip-helper) at `/data/wfm/wfm-7zip-helper.elf`. In this build the helper is not loaded with the file manager: the first extraction starts it.
 - Upload single files, multiple files, or folders from a remote browser using the file picker or full-page drag and drop. Upload is hidden in the PS5 browser because it is intended for another device on the network.
 - Download selected items separately or as one `.tar` archive. Download is hidden in the PS5 browser.
 - Full-screen task overlay with delayed display, progress, speed, ETA, cancel support, and task recovery after reopening the browser while the payload process is still running.

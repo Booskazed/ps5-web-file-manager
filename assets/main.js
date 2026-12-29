@@ -2387,9 +2387,12 @@ function stopFolderSizes() {
   });
 }
 
-// App sandboxes under /mnt mount the whole system again; network shares are slow.
+// Under /mnt only the drives are measured without being asked: app sandboxes mount
+// the whole system again, and game images leave with their drive, like the games
+// that loaders mount in /system_ex/app. Network shares are slow.
 function measuredOnRequest(path) {
-  return isRemotePath(path) || /^\/(?:mnt|(?:proc|mnt\/sandbox)(?:\/.*)?)$/.test(path);
+  return isRemotePath(path) || /^\/(?:mnt|(?:dev|proc)(?:\/.*)?|system_ex\/app\/.+)$/.test(path) ||
+    /^\/mnt\/(?!(?:usb|ext|ntfs)\d)/.test(path);
 }
 
 function measureNextFolders() {
@@ -2427,8 +2430,9 @@ function showFolderCount(button, count) {
 
 function showFolderSize(button, size) {
   button.folderBytes = size.bytes;
-  button.textContent = formatSize(size.bytes);
-  button.parentNode.title = t("folderFiles", { count: size.files });
+  // Partial: some subfolders could not be read. A whole USB drive has no file count.
+  button.textContent = (size.partial ? "≥ " : "") + formatSize(size.bytes);
+  button.parentNode.title = size.files === undefined ? "" : t("folderFiles", { count: size.files });
 }
 
 function reorderMeasuredFolder(row, path) {
@@ -2485,7 +2489,7 @@ async function measureFolder(button, path, automatic) {
         measureNextFolders();
         return;
       }
-      const size = { bytes: data.bytes, files: data.files, at: Date.now() };
+      const size = { bytes: data.bytes, files: data.files, partial: data.partial, at: Date.now() };
       if (generation === folderSizeGeneration) folderSizeCache.set(path, size);
       button.sizeRequest = null;
       button.classList.remove("counting");

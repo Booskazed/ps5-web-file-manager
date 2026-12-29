@@ -271,6 +271,7 @@ window.WFM_LANG = {
   err_archive_type_unsupported: "Unsupported archive type: {path}",
   err_archive_extract_unsupported: "The extraction engine is not connected yet",
   err_archive_helper_not_running: "WFM 7zip helper is not running",
+  err_archive_helper_missing: "WFM 7zip helper is not installed. Put wfm-7zip-helper.elf in /data/wfm/; it then starts by itself when you extract an archive.",
   err_archive_helper_disconnected: "The connection to WFM 7zip helper was lost",
   err_archive_password_required: "Archive password required: {path}",
   err_archive_bad_password: "The archive password is incorrect or the data is damaged",

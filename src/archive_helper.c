@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -313,26 +314,24 @@ done:
 #endif
 }
 
-int
-archive_helper_autostart(void) {
-#ifdef __linux__
-  return 0;
-#else
+static int
+start_helper(void) {
   /* Never replace a connected daemon, even if it is temporarily slow. */
   int probe = archive_helper_probe();
-  if(probe == 0) {
-    puts("7zip helper: already running");
-    return 0;
-  }
+  if(probe == 0) return 0;
   if(probe == -2) {
     fprintf(stderr, "7zip helper: socket connected but no valid PONG; keeping existing process\n");
     errno = EBUSY;
     return -1;
   }
+#ifdef __linux__
+  errno = ENOTSUP;
+  return -1;
+#else
   printf("7zip helper: launching %s via 127.0.0.1:9021\n", WFM_HELPER_ELF);
   /* Use the actual open/read result; access() checks real rather than effective credentials. */
-  if(archive_helper_send_elf(WFM_HELPER_ELF)) return errno == ENOENT ? 0 : -1;
-  for(int i = 0; i < 50; i++) {
+  if(archive_helper_send_elf(WFM_HELPER_ELF)) return -1;
+  for(int i = 0; i < 80; i++) {
     usleep(100000);
     probe = archive_helper_probe();
     if(probe == 0) {
@@ -345,6 +344,19 @@ archive_helper_autostart(void) {
   errno = ETIMEDOUT;
   return -1;
 #endif
+}
+
+/* The first extraction starts the helper, so nothing more is loaded with the
+   console. ENOENT means that its ELF is not in place. */
+int
+archive_helper_ensure(void) {
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&lock);
+  int result = start_helper();
+  int error = errno;
+  pthread_mutex_unlock(&lock);
+  errno = error;
+  return result;
 }
 
 int

@@ -500,6 +500,37 @@ static void scan_device(const char *path,unsigned index) {
 done:
   close(disk.fd);
 }
+#ifdef __SCE__
+/* Leave a drive alone while the system attaches it, and for good once the system
+   has mounted it. The console mounts FAT/exFAT itself and never NTFS, so the raw
+   device of a mounted drive is not opened at all. */
+#define NTFS_SETTLE_SECONDS 5
+static struct { struct stat node; time_t since; } arrivals[NTFS_DISKS];
+
+static int still_settling(const struct stat *node,unsigned disk) {
+  struct timespec now;
+  if(clock_gettime(CLOCK_MONOTONIC,&now))return 0;
+  if(!same_device(node,&arrivals[disk].node)) {
+    arrivals[disk].node=*node;
+    arrivals[disk].since=now.tv_sec;
+  }
+  return now.tv_sec-arrivals[disk].since<NTFS_SETTLE_SECONDS;
+}
+
+static int mounted_by_system(const char *device) {
+  size_t length=strlen(device);
+  for(unsigned i=0;i<8;i++) {
+    char path[16];
+    struct statfs fs;
+    snprintf(path,sizeof(path),"/mnt/usb%u",i);
+    if(!statfs(path,&fs) && !strcmp(fs.f_mntonname,path) &&
+       !strncmp(fs.f_mntfromname,device,length) &&
+       (fs.f_mntfromname[length]<'0' || fs.f_mntfromname[length]>'9'))return 1;
+  }
+  return 0;
+}
+#endif
+
 /* A device-node stat checks attachment without opening or reading the disk. */
 static void check_device(const char *path,unsigned disk,int force) {
   struct stat current={0};
@@ -528,10 +559,21 @@ static void check_device(const char *path,unsigned disk,int force) {
     return;
   }
 
+#ifdef __SCE__
+  if(!current.st_mode)memset(&arrivals[disk],0,sizeof(arrivals[disk]));
+  else if(still_settling(&current,disk)) {
+    /* Still a new device for the next listing, which looks again. */
+    memset(previous,0,sizeof(*previous));
+    return;
+  }
+#endif
   *previous=current;
   if(!current.st_mode)return;
   for(size_t i=0;i<volume_count;i++)
     if(volumes[i].disk==disk)volumes[i].present=0;
+#ifdef __SCE__
+  if(mounted_by_system(path))return;
+#endif
   scan_device(path,disk);
 }
 

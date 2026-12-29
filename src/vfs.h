@@ -22,6 +22,8 @@ wfm_dir_t *wfm_opendir(const char *path);
 const char *wfm_readdir_name(wfm_dir_t *dir);
 /* Sticky enumeration error; EOF leaves this at zero. */
 int wfm_dir_error(wfm_dir_t *dir);
+/* Descriptor of a native directory, for *at() calls; -1 for the others. */
+int wfm_dir_fd(wfm_dir_t *dir);
 int wfm_closedir(wfm_dir_t *dir);
 int wfm_open(const char *path, int flags, ...);
 int wfm_close(int fd);

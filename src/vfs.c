@@ -217,6 +217,7 @@ int wfm_dir_error(wfm_dir_t *dir) {
   if(dir->error) errno = dir->error;
   return dir->error;
 }
+int wfm_dir_fd(wfm_dir_t *dir) { return dir->native ? dirfd(dir->native) : -1; }
 int wfm_closedir(wfm_dir_t *dir) {
   int saved_errno = errno;
   int result = 0;
