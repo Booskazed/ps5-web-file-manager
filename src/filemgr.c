@@ -39,7 +39,6 @@
 #include "browser_patch.h"
 
 #define TRANSFER_ALERT_THRESHOLD (10 * 60)
-#define FOLDER_SIZE_INTERVAL_NS 200000000LL
 
 static pthread_cond_t resume_decision = PTHREAD_COND_INITIALIZER;
 
@@ -302,8 +301,7 @@ static int task_target_path(file_task_t *task, const char *src,
 static int chmod_task_path(file_task_t *task, const char *path,
                            unsigned int mode, int recursive);
 
-/* Task preparation runs this walk to completion. A size response advances
-   the same walk one time slice at a time, keeping only the open ancestors. */
+/* Task preparation only: it keeps just the open ancestors of the current entry. */
 typedef struct count_dir {
   struct count_dir *parent;
   DIR *dir;
@@ -315,40 +313,7 @@ typedef struct {
   count_dir_t *top;
   unsigned long long bytes, reused;
   size_t files, dirs;
-  /* Folder sizes only. */
-  int measuring, failures;
-  size_t skipped;
 } path_count_t;
-
-/* Descriptor of the open native folder holding the entry, or -1. */
-static int
-count_parent_fd(const path_count_t *count) {
-  return count->top ? wfm_dir_fd(count->top->dir) : -1;
-}
-
-/* One protected entry must not cost the whole result, but a drive that has
-   just been unplugged must end the walk instead of failing on every entry. */
-static int
-count_unreadable(path_count_t *count) {
-  int error = errno;
-  if(!count->measuring || count_parent_fd(count) < 0 || ++count->failures > 100 ||
-     error == EIO || error == ENXIO || error == ENODEV || error == EMFILE ||
-     error == ENFILE || error == ENOMEM) {
-    errno = error;
-    return -1;
-  }
-  if(error != ENOENT) count->skipped++;
-  return 0;
-}
-
-/* Another filesystem on this folder: a game image or a loader's alias, which
-   can be unmounted at any time and whose content is counted elsewhere. */
-static int
-count_mount_point(const path_count_t *count, const struct stat *st) {
-  struct stat parent;
-  int fd = count->measuring ? count_parent_fd(count) : -1;
-  return fd >= 0 && !fstat(fd, &parent) && parent.st_dev != st->st_dev;
-}
 
 static void
 count_pop(path_count_t *count) {
@@ -381,27 +346,17 @@ count_entry(path_count_t *count, file_task_t *task, const char *path, const char
   if(task) {
     task_update(task, TASK_RUNNING, path, 0, NULL);
   }
-  /* The open parent saves looking up the whole path again for every entry. After
-     a failure, lstat() has the last word: it also sets errno on every firmware. */
-  int parent_fd = count_parent_fd(count);
-  if((parent_fd < 0 || fstatat(parent_fd, path_basename(path), &st, AT_SYMLINK_NOFOLLOW)) &&
-     lstat(path, &st)) {
-    /* A folder being measured may lose entries during the walk. */
-    if(!task && count->top && errno == ENOENT) return 0;
-    return count_unreadable(count);
+  if(lstat(path, &st)) {
+    return -1;
   }
-  count->failures = 0;
   if(S_ISDIR(st.st_mode)) {
-    if(count_mount_point(count, &st)) return 0;
     size_t len = strlen(path) + 1;
     count_dir_t *dir = malloc(sizeof(*dir) + len + (dst ? strlen(dst) + 1 : 0));
     if(!dir) return -1;
     dir->dir = opendir(path);
     if(!dir->dir) {
-      int error = errno;
       free(dir);
-      errno = error;
-      return count_unreadable(count);
+      return -1;
     }
     strcpy(dir->path, path);
     dir->dst = dst ? strcpy(dir->path + len, dst) : NULL;
@@ -464,77 +419,6 @@ int
 count_task_path_bytes(file_task_t *task, const char *path, const char *alias_probe,
                       unsigned long long *total, size_t *file_count, size_t *dir_count) {
   return count_path(task, path, alias_probe, total, file_count, dir_count, NULL, NULL);
-}
-
-static void
-folder_size_close(void *cls) {
-  count_clear(cls);
-  free(cls);
-}
-
-static ssize_t
-folder_size_read(void *cls, uint64_t pos, char *buf, size_t max) {
-  path_count_t *count = cls;
-  struct timespec start, now;
-  int result = 0, n;
-  (void)pos;
-  if(!count->top) return MHD_CONTENT_READER_END_OF_STREAM;
-  clock_gettime(CLOCK_MONOTONIC, &start);
-  while(count->top && !(result = count_next(count, NULL, NULL))) {
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if(timespec_delta_ns(&now, &start) >= FOLDER_SIZE_INTERVAL_NS) break;
-  }
-  if(result) {
-    char *error = error_json(NULL, NULL, NULL);
-    count_clear(count);
-    if(!error) return MHD_CONTENT_READER_END_WITH_ERROR;
-    n = snprintf(buf, max, "%s\n", error);
-    free(error);
-  } else if(count->top) n = snprintf(buf, max, "{\"files\":%zu}\n", count->files);
-  else n = snprintf(buf, max, "{\"files\":%zu,\"bytes\":%llu%s}\n", count->files, count->bytes,
-                    count->skipped ? ",\"partial\":true" : "");
-  return n < 0 || (size_t)n >= max ? MHD_CONTENT_READER_END_WITH_ERROR : n;
-}
-
-static enum MHD_Result
-api_folder_size(struct MHD_Connection *conn) {
-  char *path = fs_path_value(query_value(conn, "path"));
-  if(!path || (*path != '/' && !remote_path(path)) || strlen(path) >= PATH_MAX) {
-    free(path);
-    return send_json_error(conn, MHD_HTTP_BAD_REQUEST, "invalid path");
-  }
-#ifdef __SCE__
-  unsigned long long used;
-  if(!usb_drive_used(path, &used)) {
-    strbuf_t b = {0};
-    free(path);
-    strbuf_printf(&b, "{\"bytes\":%llu}\n", used);
-    return send_buffer(conn, MHD_HTTP_OK, b.data, "application/x-ndjson");
-  }
-#endif
-  path_count_t *count = calloc(1, sizeof(*count));
-  if(!count) {
-    free(path);
-    return send_json_error(conn, MHD_HTTP_INTERNAL_SERVER_ERROR, "out of memory");
-  }
-  count->measuring = 1;
-  int result = count_entry(count, NULL, path, NULL);
-  free(path);
-  if(result || !count->top) {
-    folder_size_close(count);
-    if(!result) errno = ENOTDIR;
-    return send_json_error(conn, MHD_HTTP_BAD_REQUEST, NULL);
-  }
-  struct MHD_Response *resp = MHD_create_response_from_callback(
-    MHD_SIZE_UNKNOWN, 1024, folder_size_read, count, folder_size_close);
-  if(!resp) {
-    folder_size_close(count);
-    return MHD_NO;
-  }
-  MHD_add_response_header(resp, MHD_HTTP_HEADER_CONTENT_TYPE, "application/x-ndjson");
-  enum MHD_Result ret = websrv_queue_response(conn, MHD_HTTP_OK, resp);
-  MHD_destroy_response(resp);
-  return ret;
 }
 
 static int
@@ -2458,11 +2342,6 @@ enum MHD_Result
 filemgr_api_request(struct MHD_Connection *conn, const char *url,
                     const char *method, const char *body, size_t body_size) {
   if(!strcmp(url, "/api/list")) return api_list(conn);
-  if(!strcmp(url, "/api/folder-size")) {
-    return strcmp(method, MHD_HTTP_METHOD_GET) ?
-      send_json_error(conn, MHD_HTTP_METHOD_NOT_ALLOWED, "invalid method") :
-      api_folder_size(conn);
-  }
   if(!strcmp(url, "/api/tasks")) return api_tasks(conn);
 #if WFM_SETTINGS
   if(!strcmp(url, "/api/settings")) return api_settings(conn, method, body, body_size);

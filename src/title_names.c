@@ -161,6 +161,16 @@ title_from_entry(const char *child_path, const char *name, int is_dir,
   return -1;
 }
 
+/* Where loaders and the system mount games: app sandboxes, images, aliases. These
+   come and go with the games, so no file is opened there. An installed title has
+   its name in /user/appmeta anyway. */
+static int
+game_mount_path(const char *path) {
+  if(!strncmp(path, "/system_ex/app/", 15)) return 1;
+  return !strncmp(path, "/mnt/", 5) && strncmp(path + 5, "usb", 3) &&
+    strncmp(path + 5, "ext", 3) && strncmp(path + 5, "ntfs", 4);
+}
+
 /* What the console knows about an installed title. */
 static int
 title_from_console(const char *id, char *out, size_t capacity) {
@@ -168,10 +178,13 @@ title_from_console(const char *id, char *out, size_t capacity) {
 
   snprintf(path, sizeof(path), "/user/appmeta/%s/param.json", id);
   if(!title_from_param_file(path, out, capacity)) return 0;
-  snprintf(path, sizeof(path), "/system_ex/app/%s/sce_sys/param.json", id);
-  if(!title_from_param_file(path, out, capacity)) return 0;
-  snprintf(path, sizeof(path), "/system_ex/app/%s/sce_sys/param.sfo", id);
-  if(!title_from_param_file(path, out, capacity)) return 0;
+  /* Only the system's own apps are real folders there; games are mounts. */
+  if(!strncmp(id, "NPXS", 4)) {
+    snprintf(path, sizeof(path), "/system_ex/app/%s/sce_sys/param.json", id);
+    if(!title_from_param_file(path, out, capacity)) return 0;
+    snprintf(path, sizeof(path), "/system_ex/app/%s/sce_sys/param.sfo", id);
+    if(!title_from_param_file(path, out, capacity)) return 0;
+  }
   snprintf(path, sizeof(path), "/user/app/%s/app.pkg", id);
   if(!title_from_pkg(path, out, capacity)) return 0;
   return -1;
@@ -190,7 +203,7 @@ title_name_for_entry(const char *child_path, const char *name, int is_dir,
   if(strchr(name, ' ') || find_title_id(name, id)) return -1;
 
   /* Network shares: no extra reads per entry, only the console's own data. */
-  if(!remote_path(child_path)) {
+  if(!remote_path(child_path) && !game_mount_path(child_path)) {
     if(!cache_get(child_path, mtime, out, capacity, &found)) {
       found = !title_from_entry(child_path, name, is_dir, out, capacity);
       cache_put(child_path, mtime, found ? out : NULL);

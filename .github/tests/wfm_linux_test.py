@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Runs web-file-mgr-linux and checks folder sizes, copies and archive errors.
+"""Runs web-file-mgr-linux and checks browsing, game names, copies and archive errors.
 
-The layout holds a folder, a tmpfs mounted inside it and an unreadable folder,
-so a size that leaves its filesystem or gives up on one entry is caught.
+Browsing must open the folder asked for and nothing below it: inotify reports any
+subfolder or file that the server opens. Game names must not come from inside a
+mounted game either.
 """
+import ctypes
 import filecmp
+import gzip
 import json
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -30,14 +34,43 @@ def request(path, query=None, form=None):
     data = urllib.parse.urlencode(form).encode() if form is not None else None
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=30) as r:
-            return r.status, r.read().decode()
+            body = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            return r.status, body.decode()
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
 
 
-def folder_size(path):
-    status, text = request("/api/folder-size", {"path": path})
-    return status, json.loads(text.strip().splitlines()[-1])
+class Opened:
+    """Names opened in the watched folders since the last call."""
+    IN_OPEN = 0x20
+
+    def __init__(self, folders):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = self.libc.inotify_init1(os.O_NONBLOCK)
+        self.folders = {self.libc.inotify_add_watch(self.fd, f.encode(), self.IN_OPEN): f for f in folders}
+        assert self.fd >= 0 and -1 not in self.folders
+
+    def take(self):
+        found = set()
+        while True:
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                return found
+            pos = 0
+            while pos < len(data):
+                wd, _, _, length = struct.unpack_from("iIII", data, pos)
+                name = data[pos + 16:pos + 16 + length].rstrip(b"\0").decode()
+                found.add(os.path.join(self.folders[wd], name) if name else self.folders[wd])
+                pos += 16 + length
+
+
+def names(path):
+    status, text = request("/api/list", {"path": path})
+    assert status == 200, text
+    return {e["name"]: e.get("title") for e in json.loads(text)["entries"]}
 
 
 def same_tree(a, b):
@@ -73,29 +106,48 @@ def main():
         for i in range(200):
             write(f"{ROOT}/src/d{i % 10}/sub/f{i}.bin", 1000 + i)
             expected += 1000 + i
-        status, size = folder_size(ROOT + "/src")
-        check("plain folder", status == 200 and size.get("bytes") == expected and
-              size.get("files") == 200 and "partial" not in size, size)
+        folders = [d for d, _, _ in os.walk(ROOT + "/src")]
+        opened = Opened(folders)
+        names(ROOT + "/src/d1")
+        check("the watch sees the listed folder", ROOT + "/src/d1" in opened.take())
+        names(ROOT + "/src")
+        request("/api/space", {"path": ROOT + "/src"})
+        request("/api/tasks")
+        time.sleep(1)
+        check("browsing opens nothing below the folder", opened.take() <= {ROOT + "/src"})
+        status, text = request("/api/folder-size", {"path": ROOT + "/src"})
+        check("no folder size on the server", status == 404 and not opened.take(), text)
+        page = request("/main.js")[1]
+        check("no folder size in the page", "folder-size" not in page and "/api/list" in page)
+
+        def param(folder, title):
+            sudo("mkdir", "-p", folder)
+            sudo("chmod", "-R", "777", "/" + folder.split("/")[1])
+            with open(folder + "/param.json", "w") as f:
+                json.dump({"titleName": title, "localizedParameters": {
+                    "defaultLanguage": "en-US", "en-US": {"titleName": title}}}, f)
+
+        param("/system_ex/app/PPSA00001/sce_sys", "Inside the mounted game")
+        param("/system_ex/app/PPSA00002/sce_sys", "Inside the mounted game")
+        param("/system_ex/app/NPXS00003/sce_sys", "System app")
+        param("/mnt/sandbox/PPSA00001_000/sce_sys", "Inside the sandbox")
+        param("/mnt/usb0/homebrew/PPSA00004/sce_sys", "Folder on the drive")
+        param("/user/appmeta/PPSA00001", "Installed game")
+        opened = Opened(["/system_ex/app/PPSA00001/sce_sys", "/system_ex/app/PPSA00002/sce_sys",
+                         "/mnt/sandbox/PPSA00001_000/sce_sys"])
+        found = names("/system_ex/app")
+        check("installed game named by the console", found["PPSA00001"] == "Installed game", found)
+        check("mounted game without a known name", found["PPSA00002"] is None, found)
+        check("system app still named", found["NPXS00003"] == "System app", found)
+        found = names("/mnt/sandbox")
+        check("sandbox named by the console", found["PPSA00001_000"] == "Installed game", found)
+        found = names("/mnt/usb0/homebrew")
+        check("folder on a drive still named", found["PPSA00004"] == "Folder on the drive", found)
+        check("nothing opened inside mounted games", not opened.take())
 
         os.makedirs(ROOT + "/src/mounted")
         sudo("mount", "-t", "tmpfs", "-o", "mode=777", "tmpfs", ROOT + "/src/mounted")
         write(ROOT + "/src/mounted/game/image.bin", 5_000_000)
-        status, size = folder_size(ROOT + "/src")
-        check("mounted filesystem not counted", size.get("bytes") == expected, size)
-        check("mounted filesystem is not 'partial'", "partial" not in size, size)
-        status, size = folder_size(ROOT + "/src/mounted")
-        check("mounted filesystem measured by itself", size.get("bytes") == 5_000_000, size)
-
-        os.makedirs(ROOT + "/src/locked/inside")
-        os.chmod(ROOT + "/src/locked", 0)
-        status, size = folder_size(ROOT + "/src")
-        check("unreadable subfolder keeps the size", size.get("bytes") == expected, size)
-        check("unreadable subfolder is reported", size.get("partial") is True, size)
-        status, size = folder_size(ROOT + "/src/locked")
-        check("unreadable folder itself is an error", status != 200, status)
-        os.chmod(ROOT + "/src/locked", 0o755)
-        status, size = folder_size(ROOT + "/absent")
-        check("absent folder is an error", status != 200, status)
 
         # A copy still takes everything, mounted filesystems included.
         os.makedirs(ROOT + "/dst")

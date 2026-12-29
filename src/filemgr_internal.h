@@ -119,7 +119,6 @@ int fchmod_0777(int fd);
 #ifdef __SCE__
 int is_ps5_usb_mount(const char *mount);
 int is_fat_filesystem(const char *type);
-int usb_drive_used(const char *path, unsigned long long *used);
 #endif
 int open_temp_file(const char *target, char *temp, size_t size);
 int ignore_chmod_error(int err);

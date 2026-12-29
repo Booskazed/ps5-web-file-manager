@@ -21,7 +21,7 @@ PS5 web file manager payload. It runs an HTTP UI starting at port `8888`, regist
 ## Features
 
 - List files and folders.
-- Folder sizes are calculated automatically in the **Size** column, two folders at a time. They are kept for five minutes; refresh the list to calculate them again. A calculation stays on the folder's own filesystem: a game image or drive mounted inside it is not counted. A USB drive shows its used space at once. `≥` means that some subfolders could not be read. For `/dev`, `/proc`, `/mnt` (except the drives), mounted games in `/system_ex/app` and folders on network shares, click the dash to calculate the size.
+- Folders show a dash in the **Size** column. Their size is not calculated: opening a folder reads that folder only, never what is below it.
 - Sort the list by name, type, size, modified time, or permissions. The selected sort mode is saved in browser local storage.
 - Change read/write/execute permissions from the permissions column, using checkboxes or a validated four-digit octal mode.
 - Copy, move, delete, rename, create files, and create folders.

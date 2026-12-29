@@ -47,21 +47,6 @@ is_fat_filesystem(const char *type) {
 }
 #endif
 
-#ifdef __SCE__
-/* A whole USB drive: its filesystem already keeps count of the used space, so
-   no folder has to be read. -1 for any other path. */
-int
-usb_drive_used(const char *path, unsigned long long *used) {
-  struct statfs fs;
-
-  if(!is_ps5_usb_mount(path) || statfs(path, &fs) || strcmp(fs.f_mntonname, path) ||
-     !is_fat_filesystem(fs.f_fstypename) || (uint64_t)fs.f_bfree > (uint64_t)fs.f_blocks)
-    return -1;
-  *used = ((unsigned long long)fs.f_blocks - (unsigned long long)fs.f_bfree) * fs.f_bsize;
-  return 0;
-}
-#endif
-
 static int
 path_has_unix_modes(const char *path) {
   if(wfm_path_virtual(path)) return 0;
