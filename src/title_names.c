@@ -163,7 +163,7 @@ title_from_entry(const char *child_path, const char *name, int is_dir,
 
 /* Where loaders and the system mount games: app sandboxes, images, aliases. These
    come and go with the games, so no file is opened there. An installed title has
-   its name in /user/appmeta anyway. */
+   its name in /user/appmeta or /user/app anyway. */
 static int
 game_mount_path(const char *path) {
   if(!strncmp(path, "/system_ex/app/", 15)) return 1;
@@ -185,6 +185,9 @@ title_from_console(const char *id, char *out, size_t capacity) {
     snprintf(path, sizeof(path), "/system_ex/app/%s/sce_sys/param.sfo", id);
     if(!title_from_param_file(path, out, capacity)) return 0;
   }
+  /* Homebrew tiles have no appmeta. */
+  snprintf(path, sizeof(path), "/user/app/%s", id);
+  if(!title_from_entry(path, id, 1, out, capacity)) return 0;
   snprintf(path, sizeof(path), "/user/app/%s/app.pkg", id);
   if(!title_from_pkg(path, out, capacity)) return 0;
   return -1;
