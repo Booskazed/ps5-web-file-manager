@@ -381,10 +381,11 @@ count_entry(path_count_t *count, file_task_t *task, const char *path, const char
   if(task) {
     task_update(task, TASK_RUNNING, path, 0, NULL);
   }
-  /* The open parent saves looking up the whole path again for every entry. */
+  /* The open parent saves looking up the whole path again for every entry. After
+     a failure, lstat() has the last word: it also sets errno on every firmware. */
   int parent_fd = count_parent_fd(count);
-  if(parent_fd >= 0 ? fstatat(parent_fd, path_basename(path), &st, AT_SYMLINK_NOFOLLOW) :
-                      lstat(path, &st)) {
+  if((parent_fd < 0 || fstatat(parent_fd, path_basename(path), &st, AT_SYMLINK_NOFOLLOW)) &&
+     lstat(path, &st)) {
     /* A folder being measured may lose entries during the walk. */
     if(!task && count->top && errno == ENOENT) return 0;
     return count_unreadable(count);
