@@ -1,5 +1,4 @@
 #include <curl/curl.h>
-#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -67,11 +66,12 @@ find_available_port(unsigned short start) {
 }
 
 #ifdef __SCE__
+/* Returns 0 if no other process has this name, -1 if the list can't be read. */
 static pid_t
 find_pid(const char *name) {
   int mib[4] = {1, 14, 8, 0};
   pid_t mypid = getpid();
-  pid_t pid = -1;
+  pid_t pid = 0;
   size_t buf_size;
   uint8_t *buf;
 
@@ -137,7 +137,12 @@ main(int argc, char **argv) {
   }
 
 #ifdef __SCE__
-  if(archive_helper_ensure() && errno != ENOENT) {
+  /* kstuff hooks execve() on 14.xx, and a console on 14.42 froze while the helper
+     was being loaded after it. The autoloader sends WFM before kstuff and the ELF
+     loader takes one ELF at a time, so a helper sent now is loaded before it. */
+  if(find_pid("kstuff.elf")) {
+    fputs("7zip helper: not launched, kstuff is already loaded\n", stderr);
+  } else if(archive_helper_autostart()) {
     perror("start wfm-7zip-helper");
   }
 #endif

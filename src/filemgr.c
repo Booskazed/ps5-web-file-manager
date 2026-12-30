@@ -2067,16 +2067,11 @@ api_extract(struct MHD_Connection *conn, const char *body, size_t body_size) {
       goto done;
     }
   }
-  if(archive_helper_ensure()) {
-    int missing = errno == ENOENT;
-    int blocked = errno == EPERM;
+  if(archive_helper_probe()) {
     result = send_json_error_detail(
       conn, MHD_HTTP_SERVICE_UNAVAILABLE,
-      missing ? "WFM 7zip helper is not installed" :
-      blocked ? "WFM 7zip helper can only start before kstuff" :
-                "WFM 7zip helper is not running",
-      missing ? "archive_helper_missing" :
-      blocked ? "archive_helper_blocked" : "archive_helper_not_running", NULL);
+      "WFM 7zip helper is not running",
+      "archive_helper_not_running", NULL);
     goto done;
   }
   {

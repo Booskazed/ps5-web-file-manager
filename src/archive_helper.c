@@ -1,26 +1,17 @@
 #include "archive_helper.h"
 
 #include <arpa/inet.h>
-#ifdef __linux__
-#include <dirent.h>
-#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#ifndef __linux__
-#include <sys/types.h>
-#include <sys/sysctl.h>
-#include <sys/user.h>
-#endif
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -322,78 +313,26 @@ done:
 #endif
 }
 
-/* Returns 1 if kstuff is loaded, 0 if it is not, -1 if that is unknown. */
-static int
-kstuff_loaded(void) {
+int
+archive_helper_autostart(void) {
 #ifdef __linux__
-  /* Same rule as on the console, so that the tests can check it. */
-  DIR *dir = opendir("/proc");
-  struct dirent *entry;
-  int found = 0;
-
-  if(!dir) return -1;
-  while(!found && (entry = readdir(dir))) {
-    char path[300], name[32] = {0};
-    int fd;
-    if(entry->d_name[0] < '1' || entry->d_name[0] > '9') continue;
-    snprintf(path, sizeof(path), "/proc/%s/comm", entry->d_name);
-    if((fd = open(path, O_RDONLY)) < 0) continue;
-    if(read(fd, name, sizeof(name) - 1) > 0) found = !strncmp(name, "kstuff", 6);
-    close(fd);
-  }
-  closedir(dir);
-  return found;
+  return 0;
 #else
-  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-  unsigned char *buffer;
-  size_t size = 0;
-  int found = 0;
-
-  if(sysctl(mib, 4, NULL, &size, NULL, 0)) return -1;
-  size += size / 8; /* processes started between the two calls */
-  if(!(buffer = malloc(size))) return -1;
-  if(sysctl(mib, 4, buffer, &size, NULL, 0)) {
-    free(buffer);
-    return -1;
-  }
-  for(size_t pos = 0; !found && pos + sizeof(int) <= size;) {
-    const struct kinfo_proc *info = (const struct kinfo_proc *)(buffer + pos);
-    if(info->ki_structsize <= 0 || (size_t)info->ki_structsize > size - pos) break;
-    found = !strncmp(info->ki_tdname, "kstuff", 6) ||
-            !strncmp(info->ki_comm, "kstuff", 6);
-    pos += (size_t)info->ki_structsize;
-  }
-  free(buffer);
-  return found;
-#endif
-}
-
-static int
-start_helper(void) {
   /* Never replace a connected daemon, even if it is temporarily slow. */
   int probe = archive_helper_probe();
-  if(probe == 0) return 0;
+  if(probe == 0) {
+    puts("7zip helper: already running");
+    return 0;
+  }
   if(probe == -2) {
     fprintf(stderr, "7zip helper: socket connected but no valid PONG; keeping existing process\n");
     errno = EBUSY;
     return -1;
   }
-  /* Loading an ELF writes to kernel memory. On 14.42 the whole console froze
-     during this launch, with kstuff loaded and a game closed earlier (cause not
-     proven). Refusing one extraction is better. */
-  if(kstuff_loaded()) {
-    fprintf(stderr, "7zip helper: not launched, kstuff is already loaded\n");
-    errno = EPERM;
-    return -1;
-  }
-#ifdef __linux__
-  errno = ENOTSUP;
-  return -1;
-#else
   printf("7zip helper: launching %s via 127.0.0.1:9021\n", WFM_HELPER_ELF);
   /* Use the actual open/read result; access() checks real rather than effective credentials. */
-  if(archive_helper_send_elf(WFM_HELPER_ELF)) return -1;
-  for(int i = 0; i < 80; i++) {
+  if(archive_helper_send_elf(WFM_HELPER_ELF)) return errno == ENOENT ? 0 : -1;
+  for(int i = 0; i < 50; i++) {
     usleep(100000);
     probe = archive_helper_probe();
     if(probe == 0) {
@@ -406,19 +345,6 @@ start_helper(void) {
   errno = ETIMEDOUT;
   return -1;
 #endif
-}
-
-/* Called when WFM starts, which the autoloader does before kstuff, and again by
-   an extraction. ENOENT: its ELF is not in place. EPERM: too late to load it. */
-int
-archive_helper_ensure(void) {
-  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-  pthread_mutex_lock(&lock);
-  int result = start_helper();
-  int error = errno;
-  pthread_mutex_unlock(&lock);
-  errno = error;
-  return result;
 }
 
 int

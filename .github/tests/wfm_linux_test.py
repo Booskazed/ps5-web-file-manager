@@ -10,10 +10,11 @@ import filecmp
 import gzip
 import json
 import os
-import shutil
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -66,6 +67,37 @@ class Opened:
                 name = data[pos + 16:pos + 16 + length].rstrip(b"\0").decode()
                 found.add(os.path.join(self.folders[wd], name) if name else self.folders[wd])
                 pos += 16 + length
+
+
+class Helper:
+    """Answers WFM like wfm-7zip-helper, without extracting anything."""
+    PATH = "/tmp/wfm-7zip-helper.sock"
+    PING, PONG, EXTRACT, ACCEPTED, DONE = 1, 2, 10, 20, 24
+    ANSWERS = {PING: (PONG,), EXTRACT: (ACCEPTED, DONE)}
+
+    def __init__(self):
+        self.requests = []
+        if os.path.exists(self.PATH):
+            os.unlink(self.PATH)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(self.PATH)
+        self.server.listen()
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client = self.server.accept()[0]
+            threading.Thread(target=self.serve, args=(client,), daemon=True).start()
+
+    def serve(self, client):
+        with client, client.makefile("rb") as stream:
+            while len(header := stream.read(20)) == 20:
+                _, kind, _, size, job = struct.unpack(">4sHHIQ", header)
+                payload = stream.read(size)
+                if kind == self.EXTRACT:
+                    self.requests.append(payload)
+                for answer in self.ANSWERS.get(kind, ()):
+                    client.sendall(struct.pack(">4sHHIQ", b"W7HP", answer, 0, 0, job))
 
 
 def names(path):
@@ -169,24 +201,22 @@ def main():
         check("copy counted every byte", task.get("total") in (None, expected + 5_000_000), task.get("total"))
 
         write(ROOT + "/a.zip", 100)
-        status, text = request("/api/extract", form={
-            "paths": ROOT + "/a.zip", "destination": ROOT + "/out", "separate": "0"})
+        form = {"paths": ROOT + "/a.zip", "destination": ROOT + "/out", "separate": "0"}
+        status, text = request("/api/extract", form=form)
         check("extraction without the helper", status == 503 and
               json.loads(text)["error_code"] == "archive_helper_not_running", text)
 
-        # Same request with a process named like kstuff: the helper must not be launched.
-        shutil.copy("/bin/sleep", ROOT + "/kstuff.elf")
-        kstuff = subprocess.Popen([ROOT + "/kstuff.elf", "60"])
-        time.sleep(0.5)
-        form = {"paths": ROOT + "/a.zip", "destination": ROOT + "/out", "separate": "0"}
+        # The helper that started with WFM is only asked to work.
+        helper = Helper()
         status, text = request("/api/extract", form=form)
-        check("helper not launched after kstuff", status == 503 and
-              json.loads(text)["error_code"] == "archive_helper_blocked", text)
-        kstuff.kill()
-        kstuff.wait()
-        status, text = request("/api/extract", form=form)
-        check("no refusal without kstuff", status == 503 and
-              json.loads(text)["error_code"] == "archive_helper_not_running", text)
+        check("extraction with the helper", status == 200, text)
+        for _ in range(100):
+            if helper.requests:
+                break
+            time.sleep(0.1)
+        check("the helper gets the archive once", len(helper.requests) == 1 and
+              (ROOT + "/a.zip").encode() in helper.requests[0] and
+              (ROOT + "/out").encode() in helper.requests[0], helper.requests)
         check("server still alive", server.poll() is None)
     finally:
         server.terminate()
