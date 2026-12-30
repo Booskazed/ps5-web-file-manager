@@ -10,6 +10,7 @@ import filecmp
 import gzip
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -171,6 +172,20 @@ def main():
         status, text = request("/api/extract", form={
             "paths": ROOT + "/a.zip", "destination": ROOT + "/out", "separate": "0"})
         check("extraction without the helper", status == 503 and
+              json.loads(text)["error_code"] == "archive_helper_not_running", text)
+
+        # Same request with a process named like kstuff: the helper must not be launched.
+        shutil.copy("/bin/sleep", ROOT + "/kstuff.elf")
+        kstuff = subprocess.Popen([ROOT + "/kstuff.elf", "60"])
+        time.sleep(0.5)
+        form = {"paths": ROOT + "/a.zip", "destination": ROOT + "/out", "separate": "0"}
+        status, text = request("/api/extract", form=form)
+        check("helper not launched after kstuff", status == 503 and
+              json.loads(text)["error_code"] == "archive_helper_blocked", text)
+        kstuff.kill()
+        kstuff.wait()
+        status, text = request("/api/extract", form=form)
+        check("no refusal without kstuff", status == 503 and
               json.loads(text)["error_code"] == "archive_helper_not_running", text)
         check("server still alive", server.poll() is None)
     finally:

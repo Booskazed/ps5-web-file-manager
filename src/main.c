@@ -1,4 +1,5 @@
 #include <curl/curl.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@
 #endif
 
 #include "app_installer.h"
+#include "archive_helper.h"
 #include "filemgr.h"
 #include "notify.h"
 #include "settings.h"
@@ -134,6 +136,11 @@ main(int argc, char **argv) {
     return 1;
   }
 
+#ifdef __SCE__
+  if(archive_helper_ensure() && errno != ENOENT) {
+    perror("start wfm-7zip-helper");
+  }
+#endif
 #if WFM_SETTINGS
   settings_load();
 #endif
